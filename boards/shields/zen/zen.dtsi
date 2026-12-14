@@ -120,6 +120,18 @@
             compatible = "zen,behavior-macro";
             #binding-cells = <1>;
         };
+
+        /* Lets the Configurator write over Bluetooth until the link drops.
+           See src/zen_unlock.c for why a key press is the only thing that
+           can grant this.
+
+           Like zen_macro above, deliberately NOT /omit-if-no-ref/: a build
+           whose keymap has not bound it yet still wants the node present, so
+           that binding it later is a keymap edit and not a firmware change. */
+        zen_unlock: zen_unlock {
+            compatible = "zen,behavior-unlock";
+            #binding-cells = <0>;
+        };
     };
 
     vbatt: vbatt {

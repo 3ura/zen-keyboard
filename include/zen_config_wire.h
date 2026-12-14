@@ -102,6 +102,11 @@ enum zen_config_status {
     /* The combo table renumbers itself on every edit and an in-flight press
      * holds an index into it, so a write lands only with no keys down. */
     ZEN_CONFIG_STATUS_ERR_BUSY = 8,
+    /* Asked to change something over a carrier that has not been unlocked.
+     * Only BLE can be locked: plugging a cable in is itself proof of being
+     * within arm's reach of the keyboard, which is the whole of what the
+     * unlock key establishes. Reads are never refused for this reason. */
+    ZEN_CONFIG_STATUS_ERR_LOCKED = 9,
 };
 
 /* Wire layout for CMD_GET_POINTER's response payload (after the status byte)
@@ -179,14 +184,23 @@ enum zen_config_status {
  *   [5] active_profile_index    (0-4, central only, else 0xFF)
  *   [6] transport                (0 = USB, 1 = BLE, central only, else 0xFF)
  *   [7] side                     (0 = unknown, 1 = left, 2 = right)
+ *   [8] locked                   (0 = this carrier may write, 1 = it may not
+ *                                 until the unlock key is pressed)
  *
- * [7] was added later. A host that reads a 7-byte payload is talking to
- * firmware from before the LCD build existed, where the central is always the
- * right half; treat the side as unknown and assume right. It matters because
- * an LCD build inverts the halves, and the host otherwise labels the two
- * batteries the wrong way round.
+ * [7] and [8] were added later, in that order, and a host must treat a short
+ * payload as "that field is unknown" rather than as a malformed answer.
+ *
+ * [7] missing means firmware from before the LCD build existed, where the
+ * central is always the right half; treat the side as unknown and assume
+ * right. It matters because an LCD build inverts the halves, and the host
+ * otherwise labels the two batteries the wrong way round.
+ *
+ * [8] missing means firmware from before BLE could carry this protocol at
+ * all, which is therefore never locked. Note that this field describes the
+ * carrier the question arrived on, not the keyboard: the same keyboard
+ * answers 0 over USB and 1 over BLE at the same moment.
  */
-#define ZEN_CONFIG_WIRE_STATUS_PAYLOAD_SIZE 8u
+#define ZEN_CONFIG_WIRE_STATUS_PAYLOAD_SIZE 9u
 
 /* Wire layout for CMD_GET_BLE_PROFILES' and CMD_BLE_ACTION's response
  * payload (after the status byte). Byte order:

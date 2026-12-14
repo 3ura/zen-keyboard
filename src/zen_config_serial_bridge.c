@@ -59,6 +59,7 @@
 #include <zen/runtime_combo.h>
 #endif
 
+#include "zen_config_bridge.h"
 #include "zen_config_codec.h"
 #include "zen_config_wire.h"
 #include "zen_pointer_settings.h"
@@ -85,24 +86,6 @@ static const struct device *const zen_config_serial = DEVICE_DT_GET(ZEN_CONFIG_S
 static const struct device *const zen_config_serial;
 #endif
 
-#if IS_ENABLED(CONFIG_ZEN_RUNTIME_COMBO)
-#define ZEN_CONFIG_COMBO_REQUEST_PAYLOAD ZEN_CONFIG_WIRE_COMBO_PAYLOAD_SIZE
-#else
-#define ZEN_CONFIG_COMBO_REQUEST_PAYLOAD 0u
-#endif
-
-#if IS_ENABLED(CONFIG_ZEN_RUNTIME_MACRO)
-#define ZEN_CONFIG_MACRO_REQUEST_PAYLOAD ZEN_CONFIG_WIRE_MACRO_PAYLOAD_SIZE
-#else
-#define ZEN_CONFIG_MACRO_REQUEST_PAYLOAD 0u
-#endif
-
-#define ZEN_CONFIG_MAX_REQUEST_PAYLOAD                                                            \
-    MAX(MAX(ZEN_CONFIG_WIRE_POINTER_PAYLOAD_SIZE, 1u + 2u + ZEN_CONFIG_WIRE_BINDING_SIZE),        \
-        MAX(MAX((size_t)ZEN_CONFIG_WIRE_AUTO_MOUSE_PAYLOAD_SIZE,                                 \
-                ZEN_CONFIG_COMBO_REQUEST_PAYLOAD),                                               \
-            ZEN_CONFIG_MACRO_REQUEST_PAYLOAD))
-
 /* One assert per request, not one for the largest. The note here used to say
  * SET_BINDING was comfortably the biggest and asserted only >= 2, so when
  * SET_COMBO arrived at 44 bytes it overran this buffer by 9 and the build
@@ -125,24 +108,81 @@ BUILD_ASSERT(ZEN_CONFIG_MAX_REQUEST_PAYLOAD >= ZEN_CONFIG_WIRE_COMBO_PAYLOAD_SIZ
 #endif
 #define ZEN_CONFIG_MAX_RESPONSE_PAYLOAD (1u + (size_t)ZMK_KEYMAP_LEN * ZEN_CONFIG_WIRE_BINDING_SIZE)
 
-static uint8_t rx_buffer[ZEN_CONFIG_WIRE_HEADER_SIZE + ZEN_CONFIG_MAX_REQUEST_PAYLOAD];
-static size_t rx_pos;
-
 static uint8_t tx_buffer[ZEN_CONFIG_WIRE_HEADER_SIZE + ZEN_CONFIG_MAX_RESPONSE_PAYLOAD];
 
-static void reset_rx_buffer(void) { rx_pos = 0; }
+/* One command at a time, whichever carrier it came in on. tx_buffer is shared
+ * and the handlers below reach into ZMK's keymap and settings, so two links
+ * asking at once would interleave both. */
+K_MUTEX_DEFINE(zen_config_dispatch_lock);
 
-static void slide_rx_buffer(void) {
-    if (rx_pos == 0) {
+/* Where the response to the request being handled right now goes. Set by
+ * zen_config_bridge_feed() before it dispatches, and only ever read under
+ * zen_config_dispatch_lock, so send_response() does not have to be passed
+ * handler to find its way home. */
+static const struct zen_config_transport *active_tx;
+
+/* Whether a carrier that needs unlocking may currently write. One flag, not
+ * one per link: the keyboard has one owner standing in front of it, and the
+ * press that unlocks it is that person saying so. */
+static bool bridge_unlocked;
+
+void zen_config_bridge_unlock(void) {
+    bridge_unlocked = true;
+    LOG_INF("Config bridge unlocked");
+}
+
+void zen_config_bridge_lock(void) {
+    if (bridge_unlocked) {
+        LOG_INF("Config bridge locked");
+    }
+    bridge_unlocked = false;
+}
+
+bool zen_config_bridge_is_locked(const struct zen_config_transport *tp) {
+    return tp && tp->requires_unlock && !bridge_unlocked;
+}
+
+/* Reads are always allowed; everything else is gated.
+ *
+ * Listing the harmless commands rather than the dangerous ones is deliberate.
+ * A command added later and forgotten about here ends up refused until
+ * someone presses the key, which is an obvious bug report. The other way
+ * round it would silently ship unguarded. */
+static bool command_changes_something(uint8_t command) {
+    switch (command) {
+    case ZEN_CONFIG_CMD_GET_POINTER:
+    case ZEN_CONFIG_CMD_GET_AUTO_MOUSE:
+    case ZEN_CONFIG_CMD_GET_KEYMAP_META:
+    case ZEN_CONFIG_CMD_GET_LAYER:
+    case ZEN_CONFIG_CMD_GET_STATUS:
+    case ZEN_CONFIG_CMD_GET_BLE_PROFILES:
+#if IS_ENABLED(CONFIG_ZEN_RUNTIME_COMBO)
+    case ZEN_CONFIG_CMD_GET_COMBO_META:
+    case ZEN_CONFIG_CMD_GET_COMBO:
+#endif
+#if IS_ENABLED(CONFIG_ZEN_RUNTIME_MACRO)
+    case ZEN_CONFIG_CMD_GET_MACRO_META:
+    case ZEN_CONFIG_CMD_GET_MACRO:
+#endif
+        return false;
+    default:
+        return true;
+    }
+}
+
+void zen_config_bridge_rx_reset(struct zen_config_rx *rx) { rx->pos = 0; }
+
+static void slide_rx_buffer(struct zen_config_rx *rx) {
+    if (rx->pos == 0) {
         return;
     }
 
-    memmove(rx_buffer, &rx_buffer[1], rx_pos - 1);
-    rx_pos--;
+    memmove(rx->buf, &rx->buf[1], rx->pos - 1);
+    rx->pos--;
 }
 
-static bool rx_magic_matches(void) {
-    return rx_pos >= 4 && sys_get_le32(&rx_buffer[0]) == ZEN_CONFIG_WIRE_MAGIC;
+static bool rx_magic_matches(const struct zen_config_rx *rx) {
+    return rx->pos >= 4 && sys_get_le32(&rx->buf[0]) == ZEN_CONFIG_WIRE_MAGIC;
 }
 
 static size_t expected_request_payload_len(uint8_t command) {
@@ -196,14 +236,14 @@ static size_t expected_request_payload_len(uint8_t command) {
     }
 }
 
-static size_t expected_frame_size(void) {
-    if (rx_pos < ZEN_CONFIG_WIRE_HEADER_SIZE) {
+static size_t expected_frame_size(const struct zen_config_rx *rx) {
+    if (rx->pos < ZEN_CONFIG_WIRE_HEADER_SIZE) {
         return 0;
     }
 
-    uint8_t version = rx_buffer[4];
-    uint8_t command = rx_buffer[5];
-    uint16_t payload_len = sys_get_le16(&rx_buffer[6]);
+    uint8_t version = rx->buf[4];
+    uint8_t command = rx->buf[5];
+    uint16_t payload_len = sys_get_le16(&rx->buf[6]);
 
     if (version != ZEN_CONFIG_WIRE_VERSION) {
         return SIZE_MAX;
@@ -219,7 +259,7 @@ static size_t expected_frame_size(void) {
 
 static void send_response(uint8_t command, uint8_t status, const uint8_t *payload,
                           size_t payload_len) {
-    if (!zen_config_serial || !device_is_ready(zen_config_serial)) {
+    if (!active_tx || !active_tx->send) {
         return;
     }
 
@@ -235,10 +275,7 @@ static void send_response(uint8_t command, uint8_t status, const uint8_t *payloa
         memcpy(&tx_buffer[ZEN_CONFIG_WIRE_HEADER_SIZE + 1], payload, payload_len);
     }
 
-    size_t frame_size = ZEN_CONFIG_WIRE_HEADER_SIZE + total_payload_len;
-    for (size_t i = 0; i < frame_size; i++) {
-        uart_poll_out(zen_config_serial, tx_buffer[i]);
-    }
+    active_tx->send(tx_buffer, ZEN_CONFIG_WIRE_HEADER_SIZE + total_payload_len);
 }
 
 static void handle_get_pointer(void) {
@@ -502,6 +539,12 @@ static void handle_get_status(void) {
 #else
     payload[7] = 0;
 #endif
+
+    /* About this carrier, not about the keyboard: the cable is never locked
+     * and BLE may be, at the very same moment. The host needs it so it can
+     * say "press the unlock key" before someone edits for a while and only
+     * then discovers that saving is refused. */
+    payload[8] = zen_config_bridge_is_locked(active_tx) ? 1 : 0;
 
     send_response(ZEN_CONFIG_CMD_GET_STATUS, ZEN_CONFIG_STATUS_OK, payload, sizeof(payload));
 }
@@ -923,30 +966,65 @@ static void handle_command(uint8_t command, const uint8_t *payload) {
     }
 }
 
-static void ingest_byte(uint8_t byte) {
-    if (rx_pos >= ARRAY_SIZE(rx_buffer)) {
-        reset_rx_buffer();
+static void ingest_byte(struct zen_config_rx *rx, const struct zen_config_transport *tp,
+                        uint8_t byte) {
+    if (rx->pos >= ARRAY_SIZE(rx->buf)) {
+        zen_config_bridge_rx_reset(rx);
     }
 
-    rx_buffer[rx_pos++] = byte;
+    rx->buf[rx->pos++] = byte;
 
-    while (rx_pos >= 4 && !rx_magic_matches()) {
-        slide_rx_buffer();
+    while (rx->pos >= 4 && !rx_magic_matches(rx)) {
+        slide_rx_buffer(rx);
     }
 
-    size_t frame_size = expected_frame_size();
+    size_t frame_size = expected_frame_size(rx);
     if (frame_size == SIZE_MAX) {
         LOG_WRN("Rejected malformed config bridge frame");
-        slide_rx_buffer();
+        slide_rx_buffer(rx);
         return;
     }
 
-    if (frame_size > 0 && rx_pos == frame_size) {
-        uint8_t command = rx_buffer[5];
-        handle_command(command, &rx_buffer[ZEN_CONFIG_WIRE_HEADER_SIZE]);
-        reset_rx_buffer();
+    if (frame_size > 0 && rx->pos == frame_size) {
+        uint8_t command = rx->buf[5];
+
+        k_mutex_lock(&zen_config_dispatch_lock, K_FOREVER);
+        active_tx = tp;
+        if (zen_config_bridge_is_locked(tp) && command_changes_something(command)) {
+            send_response(command, ZEN_CONFIG_STATUS_ERR_LOCKED, NULL, 0);
+        } else {
+            handle_command(command, &rx->buf[ZEN_CONFIG_WIRE_HEADER_SIZE]);
+        }
+        active_tx = NULL;
+        k_mutex_unlock(&zen_config_dispatch_lock);
+
+        zen_config_bridge_rx_reset(rx);
     }
 }
+
+void zen_config_bridge_feed(struct zen_config_rx *rx, const struct zen_config_transport *tp,
+                            const uint8_t *data, size_t len) {
+    for (size_t i = 0; i < len; i++) {
+        ingest_byte(rx, tp, data[i]);
+    }
+}
+
+/* --- the USB-serial carrier ---------------------------------------------- */
+
+static void uart_send(const uint8_t *frame, size_t len) {
+    if (!zen_config_serial || !device_is_ready(zen_config_serial)) {
+        return;
+    }
+
+    for (size_t i = 0; i < len; i++) {
+        uart_poll_out(zen_config_serial, frame[i]);
+    }
+}
+
+static const struct zen_config_transport uart_transport = {.send = uart_send,
+                                                           .requires_unlock = false};
+
+static struct zen_config_rx uart_rx;
 
 /* DTR tells us whether a host actually has the CDC-ACM port open, as opposed
  * to it merely being enumerated. Back off to an idle poll rate when nothing
@@ -971,7 +1049,7 @@ static void zen_config_serial_bridge_thread(void) {
 
     while (true) {
         if (!zen_config_host_attached()) {
-            reset_rx_buffer();
+            zen_config_bridge_rx_reset(&uart_rx);
             k_sleep(K_MSEC(200));
             continue;
         }
@@ -980,7 +1058,7 @@ static void zen_config_serial_bridge_thread(void) {
         bool read_any = false;
 
         while (uart_poll_in(zen_config_serial, &byte) == 0) {
-            ingest_byte(byte);
+            zen_config_bridge_feed(&uart_rx, &uart_transport, &byte, 1);
             read_any = true;
         }
 

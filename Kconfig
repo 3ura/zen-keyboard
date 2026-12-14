@@ -229,6 +229,68 @@ config ZEN_CONFIG_BRIDGE
       CONFIG_ZMK_USB is off, the CDC-ACM port exists but nothing manages
       it, and polling it there stops the half waking from deep sleep.
 
+config ZEN_CONFIG_GATT_BRIDGE
+    bool "ZEN Configurator BLE GATT bridge"
+    default y
+    depends on ZEN_CONFIG_BRIDGE
+    depends on ZMK_BLE
+    depends on !ZMK_SPLIT || ZMK_SPLIT_ROLE_CENTRAL
+    select RING_BUFFER
+    help
+      The same ZEN1 protocol as the serial bridge, carried over a GATT
+      service instead of the USB serial port, so the Configurator can
+      reach the keyboard from a browser with no cable.
+
+      This rides on whatever connection the host already has, so a
+      keyboard paired as a HID device can be typed on while it is being
+      edited. Central only: the peripheral half has no host to serve.
+
+      Responses are chunked to fit whatever the link negotiated. The
+      largest of them is a single keymap layer, which is bigger than it
+      looks: a binding carries a 16-character behavior name, so 50 keys
+      come to 1200 bytes.
+
+      That size is why the MTU is raised below. Measured on the stock
+      65-byte MTU it arrived as 20 indications in 696 ms -- a round trip
+      each, at roughly the connection interval -- and the Configurator
+      reads every layer when it connects. Fewer, larger chunks is the
+      whole of the fix; the time is round trips, not bandwidth.
+
+if ZEN_CONFIG_GATT_BRIDGE
+
+config ZEN_CONFIG_UNLOCK_WINDOW_SECONDS
+    int "How long the unlock key keeps the keyboard findable"
+    default 60
+    range 10 600
+    help
+      After the unlock key is pressed the keyboard advertises for this long,
+      so that a browser's device chooser can find it. A keyboard in normal
+      use does not advertise at all -- ZMK stops once the selected profile
+      is connected -- and a browser cannot open a connection to a keyboard
+      it has not discovered, so without this window there is no way to reach
+      one that is working.
+
+      The window also bounds the unlock: if nobody connects before it
+      closes, writes are refused again. A host that did connect stays
+      unlocked until it disconnects.
+
+      Long enough to walk back to the browser and pick the keyboard from a
+      list; short enough that a press forgotten about does not leave the
+      keyboard inviting connections all day.
+
+# Large enough for any client's offer; the link settles on the smaller of
+# the two, so this only removes our side as the limit (macOS offers 185).
+config BT_L2CAP_TX_MTU
+    default 247
+
+config BT_BUF_ACL_TX_SIZE
+    default 251
+
+config BT_BUF_ACL_RX_SIZE
+    default 251
+
+endif # ZEN_CONFIG_GATT_BRIDGE
+
 config ZEN_RUNTIME_COMBO
     bool "Editable combo slots"
     default y

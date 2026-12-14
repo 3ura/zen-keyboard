@@ -1,0 +1,15 @@
+# Copyright (c) 2026 E24-GH
+# SPDX-License-Identifier: MIT
+
+description: |
+  Allows the Configurator to change settings over Bluetooth, until the link
+  drops.
+
+  Over USB nothing needs unlocking: plugging a cable in already proves that
+  whoever is asking can reach the keyboard. Over Bluetooth nothing proves it,
+  so a host that paired once could otherwise rewrite the keymap from another
+  room. Pressing a key is the proof, and it cannot be done remotely.
+
+compatible: "zen,behavior-unlock"
+
+include: zero_param.yaml

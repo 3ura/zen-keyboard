@@ -16,7 +16,14 @@ if(CONFIG_SHIELD_ZEN_LEFT OR CONFIG_SHIELD_ZEN_RIGHT)
   # See Kconfig: central-or-standalone only, and never alongside ZMK Studio,
   # which listens on the same UART.
   zephyr_library_sources_ifdef(CONFIG_ZEN_CONFIG_BRIDGE src/zen_config_serial_bridge.c)
-  # Prototype, off in shipped firmware. See docs/runtime-combo-prototype.md.
+  # The same bridge over BLE. Shares every handler with the serial one; only
+  # the carrier differs. See src/zen_config_gatt_bridge.c.
+  zephyr_library_sources_ifdef(CONFIG_ZEN_CONFIG_GATT_BRIDGE src/zen_config_gatt_bridge.c)
+  # &zen_unlock. Only where something can be locked, which is the GATT
+  # carrier; the cable never is.
+  zephyr_library_sources_ifdef(CONFIG_ZEN_CONFIG_GATT_BRIDGE src/zen_unlock.c)
+  # On wherever the Configurator bridge is, which is the split central.
+  # The combo slots also need the patch on E24-GH/zmk v0.3-zen; see docs/zmk-fork.md.
   zephyr_library_sources_ifdef(CONFIG_ZEN_RUNTIME_COMBO src/zen_combo_settings.c)
   zephyr_library_sources_ifdef(CONFIG_ZEN_RUNTIME_MACRO src/zen_macro.c)
   zephyr_library_sources_ifdef(CONFIG_PMW3610_ALT drivers/pmw3610_alt/src/pmw3610.c)
