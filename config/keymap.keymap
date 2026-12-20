@@ -126,7 +126,7 @@
     };
 };
 
-// MOD: ジェスチャーの方向と送るキー(conductor の初期値)。
+// MOD: ジェスチャーの方向と送るキー(左右は conductor の初期値、上下は入れ替え)。
 // 認識の処理は、基本の処理の並び(zen_right.overlay と input-trackball-pmw3610)に入れてある。
 &zip_mouse_gesture {
     enable-eager-mode;
@@ -134,12 +134,12 @@
 
     gesture_up {
         pattern = <GESTURE_UP>;
-        bindings = <&kp LC(DOWN_ARROW)>;     // アプリ表示
+        bindings = <&kp LC(UP_ARROW)>;       // Mission Control
     };
 
     gesture_down {
         pattern = <GESTURE_DOWN>;
-        bindings = <&kp LC(UP_ARROW)>;       // Mission Control
+        bindings = <&kp LC(DOWN_ARROW)>;     // アプリ表示
     };
 
     gesture_left {
