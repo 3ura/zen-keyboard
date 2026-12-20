@@ -127,26 +127,26 @@ jobs:
 
           short=${SHA:0:7}
           tag="mod-$(TZ=Asia/Tokyo date +%Y%m%d)-${short}"
+          # 同じ変更のリリースが既にあれば作り直さない(知らせは書く)
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "$tag はもうあります"
-            exit 0
+          else
+            gh run download "$RUN_ID" -n firmware -D fw
+            subject=$(gh api "repos/$GH_REPO/commits/$SHA" --jq '.commit.message | split("\n")[0]')
+            {
+              echo "ZEN ファームウェアの個人用・非公式 MOD です。E24-GH の公式ファームウェアではありません。"
+              echo
+              echo "元になった変更: [\`${short}\`](https://github.com/${GH_REPO}/commit/${SHA}) ${subject}"
+              echo
+              echo "標準構成なら、次の2つを書き込みます。"
+              echo "- 右手: \`zen_right_trackball_pmw3610_central.uf2\`"
+              echo "- 左手: \`zen_left_peripheral.uf2\`"
+              echo
+              echo "ほかの構成は README.md の「書き込むファイル」を見てください。機能の説明は FORK.md にあります。"
+            } > notes.md
+            gh release create "$tag" fw/*.uf2 --target "$SHA" --latest \
+              --title "MOD $(TZ=Asia/Tokyo date +%Y-%m-%d) (${short})" --notes-file notes.md
           fi
-
-          gh run download "$RUN_ID" -n firmware -D fw
-          subject=$(gh api "repos/$GH_REPO/commits/$SHA" --jq '.commit.message | split("\n")[0]')
-          {
-            echo "ZEN ファームウェアの個人用・非公式 MOD です。E24-GH の公式ファームウェアではありません。"
-            echo
-            echo "元になった変更: [\`${short}\`](https://github.com/${GH_REPO}/commit/${SHA}) ${subject}"
-            echo
-            echo "標準構成なら、次の2つを書き込みます。"
-            echo "- 右手: \`zen_right_trackball_pmw3610_central.uf2\`"
-            echo "- 左手: \`zen_left_peripheral.uf2\`"
-            echo
-            echo "ほかの構成は README.md の「書き込むファイル」を見てください。機能の説明は FORK.md にあります。"
-          } > notes.md
-          gh release create "$tag" fw/*.uf2 --target "$SHA" --latest \
-            --title "MOD $(TZ=Asia/Tokyo date +%Y-%m-%d) (${short})" --notes-file notes.md
           url=$(gh release view "$tag" --json url --jq .url)
 
           if [ -n "$num" ]; then
