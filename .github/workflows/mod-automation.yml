@@ -6,6 +6,10 @@
 #
 # 自動の処理は .github/workflows/ の下を書き換えられない(GitHub の決まり)。
 # 公式がそこを変えた更新は取り込めず、課題でそう知らせる。
+#
+# 自動の処理が始めたビルドは、終わっても workflow_run を起こさない(GitHub の決まり)。
+# なので取り込みのあとは、sync がビルドの終わりを待って、リリースと知らせまで行う。
+# リリースと知らせの中身は .github/scripts/mod-release.sh。
 
 name: MOD automation
 
@@ -37,7 +41,10 @@ jobs:
   sync:
     if: github.event_name != 'workflow_run'
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
+      - uses: actions/checkout@v4
+
       - name: 公式の更新を確かめて取り込む
         env:
           TEST_BUILD: ${{ inputs.test_build }}
@@ -57,11 +64,30 @@ jobs:
             fi
           }
 
+          # ビルドを始め、終わるのを待って、リリースと知らせを行う
+          build_and_release() {
+            started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+            gh workflow run build.yml --ref main
+            id=""
+            for _ in $(seq 1 24); do
+              sleep 10
+              id=$(gh run list --workflow build.yml --event workflow_dispatch --branch main --limit 5 \
+                --json databaseId,createdAt --jq "[.[] | select(.createdAt >= \"$started\")][-1].databaseId // empty")
+              [ -n "$id" ] && break
+            done
+            if [ -z "$id" ]; then
+              echo "始めたビルドが見つかりません" >&2
+              exit 1
+            fi
+            gh run watch "$id" --interval 30 >/dev/null || true
+            bash .github/scripts/mod-release.sh "$id"
+          }
+
           if [ "$TEST_BUILD" = "true" ]; then
             printf '%s\n' "テストです。公式の取り込みはせず、ビルドを始めました。" \
               "ビルドが終わると、この課題に結果を書きます。" > body.md
             notify "自動化のテスト($today)"
-            gh workflow run build.yml --ref main
+            build_and_release
             exit 0
           fi
 
@@ -83,7 +109,7 @@ jobs:
               echo "$list"
             } > body.md
             notify "公式ファームウェアの更新($today)"
-            gh workflow run build.yml --ref main
+            build_and_release
           else
             {
               echo "公式の更新 ${count} 件を、自動では取り込めませんでした。fork は変えていません。"
@@ -102,54 +128,13 @@ jobs:
           fi
 
   release:
+    # 手で送った変更のビルド(push など)が終わったとき。sync が始めたビルドではここは動かない
     if: >-
       github.event_name == 'workflow_run' &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.event != 'pull_request'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - name: リリースを作り、知らせる
-        env:
-          RUN_ID: ${{ github.event.workflow_run.id }}
-          RUN_URL: ${{ github.event.workflow_run.html_url }}
-          SHA: ${{ github.event.workflow_run.head_sha }}
-          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
-        run: |
-          set -euo pipefail
-          num=$(gh issue list --label "$LABEL" --state open --json number --jq '.[0].number // empty')
-
-          if [ "$CONCLUSION" != "success" ]; then
-            if [ -n "$num" ]; then
-              gh issue comment "$num" --body "ビルドに失敗しました。リリースは作っていません。詳しくは ${RUN_URL}"
-            fi
-            exit 0
-          fi
-
-          short=${SHA:0:7}
-          tag="mod-$(TZ=Asia/Tokyo date +%Y%m%d)-${short}"
-          # 同じ変更のリリースが既にあれば作り直さない(知らせは書く)
-          if gh release view "$tag" >/dev/null 2>&1; then
-            echo "$tag はもうあります"
-          else
-            gh run download "$RUN_ID" -n firmware -D fw
-            subject=$(gh api "repos/$GH_REPO/commits/$SHA" --jq '.commit.message | split("\n")[0]')
-            {
-              echo "ZEN ファームウェアの個人用・非公式 MOD です。E24-GH の公式ファームウェアではありません。"
-              echo
-              echo "元になった変更: [\`${short}\`](https://github.com/${GH_REPO}/commit/${SHA}) ${subject}"
-              echo
-              echo "標準構成なら、次の2つを書き込みます。"
-              echo "- 右手: \`zen_right_trackball_pmw3610_central.uf2\`"
-              echo "- 左手: \`zen_left_peripheral.uf2\`"
-              echo
-              echo "ほかの構成は README.md の「書き込むファイル」を見てください。機能の説明は FORK.md にあります。"
-            } > notes.md
-            gh release create "$tag" fw/*.uf2 --target "$SHA" --latest \
-              --title "MOD $(TZ=Asia/Tokyo date +%Y-%m-%d) (${short})" --notes-file notes.md
-          fi
-          url=$(gh release view "$tag" --json url --jq .url)
-
-          if [ -n "$num" ]; then
-            gh issue comment "$num" --body "ビルドが通りました。書き込むファイルはこちら: ${url}"
-            gh issue close "$num"
-          fi
+        run: bash .github/scripts/mod-release.sh "${{ github.event.workflow_run.id }}"

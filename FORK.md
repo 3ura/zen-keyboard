@@ -47,7 +47,7 @@ I と O を同時に押したまま、ボールを上下左右に軽く弾くと
 - `config/keymap.keymap` — コンボ、レイヤー7、ボールのレイヤー別の処理、ジェスチャーの割り当て
 - `config/west.yml` — kot149/zmk-mouse-gesture を追加
 - `boards/shields/zen/zen_right.overlay`、`snippets/input-trackball-pmw3610/input-trackball-pmw3610.overlay` — ボールの処理の並びにジェスチャーを1行追加
-- `.github/workflows/mod-automation.yml` — 自動化（新しいファイル）
+- `.github/workflows/mod-automation.yml`、`.github/scripts/mod-release.sh` — 自動化（新しいファイル）
 
 変更箇所には `MOD:` のコメントを付けています。
 
