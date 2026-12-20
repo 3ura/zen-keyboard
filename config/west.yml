@@ -44,5 +44,9 @@ manifest:
     - name: zmk-scroll-snap
       remote: kot149
       revision: v1
+    # MOD: トラックボールのジェスチャー(FORK.md)
+    - name: zmk-mouse-gesture
+      remote: kot149
+      revision: v1
   self:
     path: config

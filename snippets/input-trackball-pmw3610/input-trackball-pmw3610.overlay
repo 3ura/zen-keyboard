@@ -37,6 +37,7 @@
     input-processors =
         <&zip_xy_transform (INPUT_TRANSFORM_XY_SWAP)>,
         <&zen_pointer_live_scale>,
+        <&zip_mouse_gesture>,  /* MOD: ジェスチャー(config/keymap.keymap) */
         <&zen_auto_mouse>;
 
     scroller {

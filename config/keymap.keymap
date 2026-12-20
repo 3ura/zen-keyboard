@@ -3,6 +3,9 @@
 #include <dt-bindings/zmk/keys.h>
 #include <dt-bindings/zmk/outputs.h>
 #include <dt-bindings/zmk/pointing.h>
+// MOD: ジェスチャーとスクロールの軸ロック(FORK.md)
+#include <mouse-gesture.dtsi>
+#include <scroll-snap.dtsi>
 
 / {
     combos {
@@ -12,6 +15,18 @@
             bindings = <&bt BT_CLR>;
             key-positions = <28 29>;
             layers = <2>;
+        };
+
+        // MOD: K+L を押している間はスクロール(レイヤー4)
+        kl_scroll {
+            bindings = <&mo 4>;
+            key-positions = <20 21>;
+        };
+
+        // MOD: I+O を押している間はジェスチャー
+        io_gesture {
+            bindings = <&mouse_gesture>;
+            key-positions = <8 9>;
         };
     };
 
@@ -80,5 +95,60 @@
 &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans
             >;
         };
+
+        // MOD: 精密モード。このレイヤーの間はボールの動きが 1/4(下の precision)
+        layer_7 {
+            bindings = <
+&trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans
+&trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans
+&trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans
+&trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans
+            >;
+        };
+    };
+};
+
+// MOD: ボールのレイヤー別の処理。ZMK はここを上から順に通してから、基本の処理に進む。
+// スクロール(scroller、レイヤー4)はシールドの overlay にあり、ここに足した分はその後ろに並ぶ。
+&pointing_listener {
+    // スクロール中は縦か横にそろえる
+    scroll_snap {
+        layers = <4>;
+        input-processors = <&zip_scroll_snap>;
+        process-next;
+    };
+
+    // 精密モード: 1/4 に縮める
+    precision {
+        layers = <7>;
+        input-processors = <&zip_xy_scaler 1 4>;
+        process-next;
+    };
+};
+
+// MOD: ジェスチャーの方向と送るキー(conductor の初期値)。
+// 認識の処理は、基本の処理の並び(zen_right.overlay と input-trackball-pmw3610)に入れてある。
+&zip_mouse_gesture {
+    enable-eager-mode;
+    suppress-movement;
+
+    gesture_up {
+        pattern = <GESTURE_UP>;
+        bindings = <&kp LC(DOWN_ARROW)>;     // アプリ表示
+    };
+
+    gesture_down {
+        pattern = <GESTURE_DOWN>;
+        bindings = <&kp LC(UP_ARROW)>;       // Mission Control
+    };
+
+    gesture_left {
+        pattern = <GESTURE_LEFT>;
+        bindings = <&kp LC(RIGHT_ARROW)>;    // 右のデスクトップへ
+    };
+
+    gesture_right {
+        pattern = <GESTURE_RIGHT>;
+        bindings = <&kp LC(LEFT_ARROW)>;     // 左のデスクトップへ
     };
 };
