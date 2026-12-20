@@ -30,15 +30,24 @@ I と O を同時に押したまま、ボールを上下左右に軽く弾くと
 スクロール中の斜めのぶれを抑え、縦または横にそろえます。設定は要りません。
 
 ## 書き込み方
-1. このリポジトリの Actions から、最新の `firmware` をダウンロードします
+1. このリポジトリの [Releases](../../releases/latest) から、最新版の UF2 ファイルをダウンロードします（標準構成なら右手 `zen_right_trackball_pmw3610_central.uf2` と左手 `zen_left_peripheral.uf2`）
 2. 元の README.md の「書き込むファイル」と同じように、右手用と左手用の UF2 ファイルを書き込みます
 
 公式の配布 ZIP を書き込むと、この MOD の機能は消えます。
+
+## 自動化
+`.github/workflows/mod-automation.yml` が、次のことを自動で行います。
+
+- 毎朝6時（日本時間）に公式の更新を確かめ、あれば取り込んでビルドします。結果は「upstream-sync」ラベルの課題（Issue）に書きます
+- ビルドが通るたびに、UF2 ファイルを Releases に置きます
+
+公式の変更とこの MOD がぶつかったときや、公式が `.github/workflows/` を変えたときは、自動では取り込まず、課題でそう知らせます。
 
 ## 変更したファイル
 - `config/keymap.keymap` — コンボ、レイヤー7、ボールのレイヤー別の処理、ジェスチャーの割り当て
 - `config/west.yml` — kot149/zmk-mouse-gesture を追加
 - `boards/shields/zen/zen_right.overlay`、`snippets/input-trackball-pmw3610/input-trackball-pmw3610.overlay` — ボールの処理の並びにジェスチャーを1行追加
+- `.github/workflows/mod-automation.yml` — 自動化（新しいファイル）
 
 変更箇所には `MOD:` のコメントを付けています。
 

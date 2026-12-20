@@ -1,0 +1,155 @@
+# MOD: この fork だけの自動化(FORK.md の「自動化」)。公式のファイルではない。
+#
+# - 毎朝、公式(E24-GH/zen-keyboard)に新しい更新があれば取り込み、ビルドを始める。
+#   結果は「upstream-sync」ラベルの課題(Issue)に書くので、GitHub のメールとアプリに届く。
+# - ビルド(build.yml)が main で通るたびに、UF2 ファイルをリリースとして置く。
+#
+# 自動の処理は .github/workflows/ の下を書き換えられない(GitHub の決まり)。
+# 公式がそこを変えた更新は取り込めず、課題でそう知らせる。
+
+name: MOD automation
+
+on:
+  schedule:
+    - cron: "0 21 * * *" # 毎日 6:00(日本時間)
+  workflow_dispatch:
+    inputs:
+      test_build:
+        description: "テスト: 取り込みはせず、ビルドとリリースと知らせの流れだけを動かす"
+        type: boolean
+        default: false
+  workflow_run:
+    workflows: ["Build ZMK firmware"]
+    types: [completed]
+
+permissions:
+  contents: write
+  issues: write
+  actions: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  UPSTREAM: E24-GH/zen-keyboard
+  LABEL: upstream-sync
+
+jobs:
+  sync:
+    if: github.event_name != 'workflow_run'
+    runs-on: ubuntu-latest
+    steps:
+      - name: 公式の更新を確かめて取り込む
+        env:
+          TEST_BUILD: ${{ inputs.test_build }}
+        run: |
+          set -euo pipefail
+          today=$(TZ=Asia/Tokyo date +%Y-%m-%d)
+
+          # 知らせを書く課題。開いているものがあれば書き足し、なければ作る。
+          notify() {
+            gh label create "$LABEL" --color 0e8a16 \
+              --description "公式ファームウェアの取り込み" --force >/dev/null
+            num=$(gh issue list --label "$LABEL" --state open --json number --jq '.[0].number // empty')
+            if [ -n "$num" ]; then
+              gh issue comment "$num" --body-file body.md
+            else
+              gh issue create --title "$1" --label "$LABEL" --body-file body.md
+            fi
+          }
+
+          if [ "$TEST_BUILD" = "true" ]; then
+            printf '%s\n' "テストです。公式の取り込みはせず、ビルドを始めました。" \
+              "ビルドが終わると、この課題に結果を書きます。" > body.md
+            notify "自動化のテスト($today)"
+            gh workflow run build.yml --ref main
+            exit 0
+          fi
+
+          # fork の main に無い、公式の更新
+          cmp=$(gh api "repos/$GH_REPO/compare/main...${UPSTREAM%%/*}:main")
+          count=$(jq -r '.ahead_by' <<<"$cmp")
+          if [ "$count" = "0" ]; then
+            echo "公式の新しい更新はありません"
+            exit 0
+          fi
+          list=$(jq -r '.commits[] | "- [`\(.sha[0:7])`](\(.html_url)) \(.commit.message | split("\n")[0])"' <<<"$cmp")
+
+          if out=$(gh api -X POST "repos/$GH_REPO/merge-upstream" -f branch=main 2>&1); then
+            {
+              echo "公式の更新 ${count} 件を取り込み、ビルドを始めました。"
+              echo "ビルドが終わると、この課題に結果を書きます。"
+              echo
+              echo "取り込んだ更新:"
+              echo "$list"
+            } > body.md
+            notify "公式ファームウェアの更新($today)"
+            gh workflow run build.yml --ref main
+          else
+            {
+              echo "公式の更新 ${count} 件を、自動では取り込めませんでした。fork は変えていません。"
+              echo
+              echo "考えられる理由: この MOD と同じ行が変わった、または公式が .github/workflows/ を変えた。"
+              echo "fork のページの「Sync fork」を手で押すか、Claude に直してもらってください。"
+              echo
+              echo "公式の更新:"
+              echo "$list"
+              echo
+              echo '```'
+              echo "$out"
+              echo '```'
+            } > body.md
+            notify "公式ファームウェアの更新を取り込めませんでした($today)"
+          fi
+
+  release:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.event != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: リリースを作り、知らせる
+        env:
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        run: |
+          set -euo pipefail
+          num=$(gh issue list --label "$LABEL" --state open --json number --jq '.[0].number // empty')
+
+          if [ "$CONCLUSION" != "success" ]; then
+            if [ -n "$num" ]; then
+              gh issue comment "$num" --body "ビルドに失敗しました。リリースは作っていません。詳しくは ${RUN_URL}"
+            fi
+            exit 0
+          fi
+
+          short=${SHA:0:7}
+          tag="mod-$(TZ=Asia/Tokyo date +%Y%m%d)-${short}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "$tag はもうあります"
+            exit 0
+          fi
+
+          gh run download "$RUN_ID" -n firmware -D fw
+          subject=$(gh api "repos/$GH_REPO/commits/$SHA" --jq '.commit.message | split("\n")[0]')
+          {
+            echo "ZEN ファームウェアの個人用・非公式 MOD です。E24-GH の公式ファームウェアではありません。"
+            echo
+            echo "元になった変更: [\`${short}\`](https://github.com/${GH_REPO}/commit/${SHA}) ${subject}"
+            echo
+            echo "標準構成なら、次の2つを書き込みます。"
+            echo "- 右手: \`zen_right_trackball_pmw3610_central.uf2\`"
+            echo "- 左手: \`zen_left_peripheral.uf2\`"
+            echo
+            echo "ほかの構成は README.md の「書き込むファイル」を見てください。機能の説明は FORK.md にあります。"
+          } > notes.md
+          gh release create "$tag" fw/*.uf2 --target "$SHA" --latest \
+            --title "MOD $(TZ=Asia/Tokyo date +%Y-%m-%d) (${short})" --notes-file notes.md
+          url=$(gh release view "$tag" --json url --jq .url)
+
+          if [ -n "$num" ]; then
+            gh issue comment "$num" --body "ビルドが通りました。書き込むファイルはこちら: ${url}"
+            gh issue close "$num"
+          fi
