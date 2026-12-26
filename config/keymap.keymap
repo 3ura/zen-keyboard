@@ -17,16 +17,10 @@
             layers = <2>;
         };
 
-        // MOD: K+L を押している間はスクロール(レイヤー4)
-        kl_scroll {
-            bindings = <&mo 4>;
-            key-positions = <20 21>;
-        };
-
-        // MOD: I+O を押している間はジェスチャー
-        io_gesture {
+        // MOD: K+L を押している間はジェスチャー
+        kl_gesture {
             bindings = <&mouse_gesture>;
-            key-positions = <8 9>;
+            key-positions = <20 21>;
         };
     };
 
