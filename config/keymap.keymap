@@ -7,7 +7,31 @@
 #include <mouse-gesture.dtsi>
 #include <scroll-snap.dtsi>
 
+// MOD: 長押しの誤入力防止(FORK.md)。Configurator で割り当てた長押しのキーにも効く
+&lt {
+    flavor = "balanced";
+    quick-tap-ms = <200>;
+    require-prior-idle-ms = <150>;
+};
+
+// 文字の直後の Shift 長押しが文字になってしまうので、require-prior-idle-ms は付けない
+&mt {
+    flavor = "balanced";
+    quick-tap-ms = <200>;
+};
+
 / {
+    behaviors {
+        // MOD: 短押しで直前のキーを繰り返し、長押しでレイヤー(FORK.md)
+        repeat_layer: repeat_layer {
+            compatible = "zmk,behavior-hold-tap";
+            #binding-cells = <2>;
+            flavor = "balanced";
+            tapping-term-ms = <200>;
+            bindings = <&mo>, <&key_repeat>;
+        };
+    };
+
     combos {
         compatible = "zmk,combos";
 
@@ -21,6 +45,12 @@
         kl_gesture {
             bindings = <&mouse_gesture>;
             key-positions = <20 21>;
+        };
+
+        // MOD: D+F で直前のキーを繰り返し、長押しでレイヤー2(2つ目の引数は使われない)
+        df_repeat {
+            bindings = <&repeat_layer 2 0>;
+            key-positions = <15 16>;
         };
     };
 
