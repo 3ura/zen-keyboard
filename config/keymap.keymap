@@ -21,17 +21,6 @@
 };
 
 / {
-    behaviors {
-        // MOD: 短押しで直前のキーを繰り返し、長押しでレイヤー(FORK.md)
-        repeat_layer: repeat_layer {
-            compatible = "zmk,behavior-hold-tap";
-            #binding-cells = <2>;
-            flavor = "balanced";
-            tapping-term-ms = <200>;
-            bindings = <&mo>, <&key_repeat>;
-        };
-    };
-
     combos {
         compatible = "zmk,combos";
 
@@ -45,12 +34,6 @@
         kl_gesture {
             bindings = <&mouse_gesture>;
             key-positions = <20 21>;
-        };
-
-        // MOD: D+F で直前のキーを繰り返し、長押しでレイヤー2(2つ目の引数は使われない)
-        df_repeat {
-            bindings = <&repeat_layer 2 0>;
-            key-positions = <15 16>;
         };
     };
 
